@@ -7,7 +7,7 @@ import fcntl
 
 import pytest
 
-from optchat.store import Store
+from optchat_engine.store import Store
 from test_identity_recovery import SESSION, SETTINGS, engine_at, message, tool_result, workspace
 
 

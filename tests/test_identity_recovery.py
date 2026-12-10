@@ -11,10 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from optchat.config import Settings
-from optchat.store import Store
-from optchat.images import page
-from optchat.hermes_compat import encode_content
+from optchat_engine.config import Settings
+from optchat_engine.store import Store
+from optchat_engine.images import page
+from optchat_engine.hermes_compat import encode_content
 
 SESSION = "identity-regression"
 SETTINGS = Settings(compression_policy="on_demand", chunk_limit="bytes")
@@ -68,7 +68,7 @@ def historical_reads(monkeypatch):
 @pytest.fixture
 def engine_at(workspace, monkeypatch):
     """Use the real session lifecycle and hook registry, with an offline summarizer."""
-    from optchat.engine import OptChatEngine
+    from optchat_engine.engine import OptChatEngine
 
     _, home, _ = workspace
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -238,14 +238,14 @@ def calls(uid):
 
 
 def test_tool_occurrences_hooks_and_database_share_identity_and_keep_raw(workspace, engine_at):
-    import optchat
+    import optchat_engine
     root, home, conn = workspace
     message(conn, 1, "assistant-one", "", role="assistant", **calls("occurrence-one"))
     engine = engine_at()
     store = engine.worker.store
     try:
-        optchat.pre_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", args={}, api_request_id="request-one")
-        optchat.post_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", result={"raw": "first full result"}, api_request_id="request-one")
+        optchat_engine.pre_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", args={}, api_request_id="request-one")
+        optchat_engine.post_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", result={"raw": "first full result"}, api_request_id="request-one")
         message(conn, 2, "result-one", "first projected result", role="tool", tool_call_id="reused", tool_name="read", tool_call_uid="occurrence-one")
         store.sync_hermes(home, SESSION)
         first = store.event_for_row(2)
@@ -254,8 +254,8 @@ def test_tool_occurrences_hooks_and_database_share_identity_and_keep_raw(workspa
         store.sync_hermes(home, SESSION)
         assert store.count() == 2
         message(conn, 4, "assistant-two", "", role="assistant", **calls("occurrence-two"))
-        optchat.pre_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", args={}, api_request_id="request-two")
-        optchat.post_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", result={"raw": "second full result"}, api_request_id="request-two")
+        optchat_engine.pre_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", args={}, api_request_id="request-two")
+        optchat_engine.post_tool(session_id=SESSION, tool_call_id="reused", tool_name="read", result={"raw": "second full result"}, api_request_id="request-two")
         message(conn, 5, "result-two", "second projected result", role="tool", tool_call_id="reused", tool_name="read", tool_call_uid="occurrence-two")
         store.sync_hermes(home, SESSION)
         assert store.count() == 4
@@ -285,7 +285,7 @@ def legacy_archive(root, events, nodes=()):
 
 
 def test_offline_recovery_maps_copies_preserves_originals_and_reuses_exact_subtrees(workspace):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     message(conn, 1, "a", "Alpha")
     message(conn, 2, "b", "Beta", role="assistant")
@@ -325,7 +325,7 @@ def test_offline_recovery_maps_copies_preserves_originals_and_reuses_exact_subtr
 
 
 def test_recovery_fails_on_ambiguous_provider_id_without_occurrence_witness(workspace):
-    from optchat.recovery import RecoveryAmbiguityError, recover_archive
+    from optchat_engine.recovery import RecoveryAmbiguityError, recover_archive
     root, home, conn = workspace
     message(conn, 1, "a", "", role="assistant", **calls("one"))
     message(conn, 2, "b", "", role="assistant", **calls("two"))
@@ -385,7 +385,7 @@ def test_host_content_sentinel_and_literal_json_are_not_conflated(workspace):
 
 
 def test_explicit_ambiguity_preservation_keeps_source_only_records(workspace):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     message(conn,1,"a","",role="assistant",**calls("one"))
     message(conn,2,"b","",role="assistant",**calls("two"))
@@ -403,7 +403,7 @@ def test_explicit_ambiguity_preservation_keeps_source_only_records(workspace):
 
 
 def test_recovery_preserves_user_turn_summary_leaf_and_zoom_references(workspace):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     settings = Settings(summary_boundary="user_turn",compression_policy="on_demand",chunk_limit="bytes")
     message(conn,1,"a","Question")
@@ -472,7 +472,7 @@ def test_raw_admission_cannot_leak_into_later_same_row_version(workspace):
 
 
 def test_recovery_restores_unambiguous_raw_tool_result_and_exact_summaries(workspace):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     message(conn,1,"a","",role="assistant",**calls("one"))
     message(conn,2,"b","Pruned",role="tool",tool_call_id="reused",tool_call_uid="one")
@@ -491,7 +491,7 @@ def test_recovery_restores_unambiguous_raw_tool_result_and_exact_summaries(works
         assert recovered.node(0, 1) == "Original call summary"
         assert recovered.node(1, 1) is None
         assert recovered.node(0, 2) is None
-        from optchat.history import previous_call
+        from optchat_engine.history import previous_call
         previous = previous_call(recovered, "optchat_zoom", {"id": 0, "n": 2})
         assert [child["text"] for child in previous["children"]] == [
             "Original call summary", "Original result summary",
@@ -502,7 +502,7 @@ def test_recovery_restores_unambiguous_raw_tool_result_and_exact_summaries(works
 
 @pytest.mark.parametrize("changed_attachment",[False,True])
 def test_recovery_requires_full_structured_version_not_attachment_placeholder(workspace,changed_attachment):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     before = [{"type":"text","text":"Photo"},{"type":"image_url","image_url":{"url":"https://example.invalid/old.png"}}]
     current = [{"type":"text","text":"Photo"},{"type":"image_url","image_url":{"url":"https://example.invalid/new.png"}}] if changed_attachment else before
@@ -529,14 +529,14 @@ def test_recovery_requires_full_structured_version_not_attachment_placeholder(wo
 
 
 def test_tool_same_row_edit_does_not_resurrect_already_claimed_raw_result(workspace, engine_at):
-    import optchat
+    import optchat_engine
     root, home, conn = workspace
     message(conn,1,"a","",role="assistant",**calls("one"))
     engine = engine_at()
     store = engine.worker.store
     try:
-        optchat.pre_tool(session_id=SESSION,tool_call_id="reused",tool_name="read",args={},api_request_id="one")
-        optchat.post_tool(session_id=SESSION,tool_call_id="reused",tool_name="read",result="Full original result",api_request_id="one")
+        optchat_engine.pre_tool(session_id=SESSION,tool_call_id="reused",tool_name="read",args={},api_request_id="one")
+        optchat_engine.post_tool(session_id=SESSION,tool_call_id="reused",tool_name="read",result="Full original result",api_request_id="one")
         message(conn,2,"b","Projected result",role="tool",tool_call_id="reused",tool_call_uid="one")
         store.sync_hermes(home,SESSION)
         old = store.event_for_row(2)
@@ -555,7 +555,7 @@ def test_tool_same_row_edit_does_not_resurrect_already_claimed_raw_result(worksp
 
 
 def test_offline_recovery_refuses_source_with_live_writer(workspace):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     message(conn,1,"a","Question")
     source = Store(root/"old",SESSION,128000,SETTINGS)
@@ -569,7 +569,7 @@ def test_offline_recovery_refuses_source_with_live_writer(workspace):
 
 
 def test_recovery_does_not_alias_different_tool_result_version_by_provider_id(workspace):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     message(conn,1,"a","",role="assistant",**calls("one"))
     message(conn,2,"b","Edited result",role="tool",tool_call_id="reused",tool_call_uid="one")
@@ -589,7 +589,7 @@ def test_recovery_does_not_alias_different_tool_result_version_by_provider_id(wo
 
 @pytest.mark.parametrize("historical_state", ["withdrawn", "nonselected"])
 def test_recovery_counts_historical_provider_occurrences_before_matching(workspace, historical_state):
-    from optchat.recovery import RecoveryAmbiguityError, recover_archive
+    from optchat_engine.recovery import RecoveryAmbiguityError, recover_archive
     root, home, conn = workspace
     historical = {"active": 0} if historical_state == "withdrawn" else {}
     assistant_uid = "same-assistant" if historical_state == "nonselected" else "old-assistant"
@@ -631,7 +631,7 @@ def test_recovery_counts_historical_provider_occurrences_before_matching(workspa
 @pytest.mark.parametrize("origin", ["row:2", "result:reused"])
 @pytest.mark.parametrize("changed_attachment", [False, True])
 def test_recovery_checks_structured_tool_result_versions(workspace, kind, tool_name, origin, changed_attachment):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     before = [{"type": "text", "text": "Photo"},
               {"type": "image_url", "image_url": {"url": "https://example.invalid/old.png"}}]
@@ -673,7 +673,7 @@ def test_recovery_checks_structured_tool_result_versions(workspace, kind, tool_n
 
 @pytest.mark.parametrize("initial_mapping", ["source-only", "mapped"])
 def test_recovery_raw_admissions_cannot_revive_after_row_loses_its_projection(workspace, initial_mapping):
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
     root, home, conn = workspace
     old_payload = [{"type": "text", "text": "Withdrawn photo"},
                    {"type": "image_url", "image_url": {"url": "https://example.invalid/old.png"}}]
@@ -716,7 +716,7 @@ def test_recovery_raw_admissions_cannot_revive_after_row_loses_its_projection(wo
 def test_previous_zoom_pages_preserved_images_read_only(workspace, engine_at, historical_reads, boundary, unit):
     from io import BytesIO
     from PIL import Image
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
 
     root, home, conn = workspace
     settings = Settings(summary_boundary=boundary, compression_policy="on_demand", chunk_limit="bytes")
@@ -795,7 +795,7 @@ def test_previous_zoom_pages_preserved_images_read_only(workspace, engine_at, hi
 
 def test_previous_zoom_without_an_image_table_reports_unavailable(workspace, engine_at, historical_reads):
     from PIL import Image
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
 
     root, home, conn = workspace
     message(conn, 1, "current", "Current text")
@@ -820,7 +820,7 @@ def test_previous_zoom_without_an_image_table_reports_unavailable(workspace, eng
 @pytest.mark.parametrize("changed_input", ["source", "transcript", "settings"])
 def test_recovery_refuses_reusing_destination_for_changed_inputs(workspace, changed_input):
     from dataclasses import replace
-    from optchat.recovery import recover_archive
+    from optchat_engine.recovery import recover_archive
 
     root, home, conn = workspace
     message(conn, 1, "current", "Exact text")
@@ -845,8 +845,8 @@ def test_recovery_refuses_reusing_destination_for_changed_inputs(workspace, chan
 
 def test_recovery_never_backdates_mutable_image_file_bytes(workspace, engine_at, historical_reads):
     from PIL import Image
-    from optchat.recovery import recover_archive
-    from optchat.store import visible
+    from optchat_engine.recovery import recover_archive
+    from optchat_engine.store import visible
 
     root, home, conn = workspace
     image = home / "mutable.png"
@@ -866,9 +866,9 @@ def test_recovery_never_backdates_mutable_image_file_bytes(workspace, engine_at,
 
 
 def test_recovery_rebuilds_an_oversized_immutable_sentence_node(workspace):
-    from optchat.engine import Usage
-    from optchat.recovery import recover_archive
-    from optchat.worker import Worker
+    from optchat_engine.engine import Usage
+    from optchat_engine.recovery import recover_archive
+    from optchat_engine.worker import Worker
     root,home,conn = workspace
     original = "x"*130000
     message(conn,1,"large",original)

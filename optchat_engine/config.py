@@ -90,7 +90,7 @@ class Settings:
     @classmethod
     def load(cls):
         from hermes_cli.config import load_config_readonly
-        raw = (load_config_readonly() or {}).get("optchat", {})
+        raw = (load_config_readonly() or {}).get("optchat_engine", {})
         unknown = set(raw) - set(cls.__dataclass_fields__)
         if unknown:
             raise ValueError(f"Unknown OptChat settings: {sorted(unknown)}")

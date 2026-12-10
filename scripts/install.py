@@ -4,14 +4,14 @@ import shutil
 import uuid
 from pathlib import Path
 
-from optchat.configure import check_compatibility, prepare_configuration, write_configuration
+from optchat_engine.configure import check_compatibility, prepare_configuration, write_configuration
 
 
 def install(home, source=None):
     check_compatibility()
     home = Path(home).expanduser().resolve()
-    source = Path(source or Path(__file__).resolve().parents[1]/"optchat")
-    target = home/"plugins"/"optchat"
+    source = Path(source or Path(__file__).resolve().parents[1]/"optchat_engine")
+    target = home/"plugins"/"optchat_engine"
     if target.exists():
         raise FileExistsError(f"{target} exists; move it aside before installing another version")
     home.mkdir(parents=True,exist_ok=True)

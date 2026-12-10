@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from optchat.config import Settings
-from optchat.engine import Usage
-from optchat.recovery import migrate_summary_limits
-from optchat.store import Store
+from optchat_engine.config import Settings
+from optchat_engine.engine import Usage
+from optchat_engine.recovery import migrate_summary_limits
+from optchat_engine.store import Store
 from test_identity_recovery import SESSION, engine_at, message, tool_result, workspace
 
 

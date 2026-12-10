@@ -1,9 +1,9 @@
 """Real Hermes metadata BLOBs must not prevent exact message recovery."""
 import sqlite3
 
-from optchat.config import Settings
-from optchat.recovery import recover_archive
-from optchat.store import Store
+from optchat_engine.config import Settings
+from optchat_engine.recovery import recover_archive
+from optchat_engine.store import Store
 
 
 def test_recovery_accepts_binary_display_identity_without_altering_message(tmp_path):

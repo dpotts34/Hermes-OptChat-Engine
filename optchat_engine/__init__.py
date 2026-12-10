@@ -46,8 +46,8 @@ def register(ctx):
     ctx.register_hook("pre_llm_call",pre_turn)
     ctx.register_hook("pre_tool_call",pre_tool)
     ctx.register_hook("post_tool_call",post_tool)
-    ctx.register_auxiliary_task("optchat_summary",display_name="OptChat summaries",
+    ctx.register_auxiliary_task("optchat_engine_summary",display_name="OptChat summaries",
                                 description="Build durable binary chat summaries with context",
                                 defaults={"provider":"auto","timeout":60,"reasoning_effort":"low"})
     from .cli import setup, handle
-    ctx.register_cli_command("optchat",help="Set up OptChat or inspect and export its archive",setup_fn=setup,handler_fn=handle)
+    ctx.register_cli_command("optchat_engine",help="Set up OptChat or inspect and export its archive",setup_fn=setup,handler_fn=handle)

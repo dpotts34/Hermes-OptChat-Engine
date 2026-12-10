@@ -8,7 +8,7 @@ from pathlib import Path
 def build(root, destination):
     root = Path(root)
     files = []
-    for directory in ("optchat","scripts"):
+    for directory in ("optchat_engine","scripts"):
         files.extend(p for p in (root/directory).rglob("*") if p.is_file()
                      and "__pycache__" not in p.parts and p.suffix!=".pyc")
     files.extend(root/name for name in ("README.md","LICENSE","config.example.yaml",".gitignore","install.py"))
@@ -23,7 +23,7 @@ def build(root, destination):
     with zipfile.ZipFile(destination,"w",compression=zipfile.ZIP_DEFLATED) as archive:
         contents["manifest.json"] = (json.dumps(manifest,indent=2)+"\n").encode()
         for name,data in contents.items():
-            member = zipfile.ZipInfo("optchat-hermes/"+name)
+            member = zipfile.ZipInfo("optchat-engine-hermes/"+name)
             member.compress_type = zipfile.ZIP_DEFLATED
             member.external_attr = 0o100644 << 16
             archive.writestr(member,data)
@@ -33,9 +33,9 @@ def build(root, destination):
 def main():
     root = Path(__file__).resolve().parents[1]
     # plugin.yaml is the single version source; Hermes reads the same field.
-    version = next(line.split(":",1)[1].strip() for line in (root/"optchat"/"plugin.yaml").read_text().splitlines()
+    version = next(line.split(":",1)[1].strip() for line in (root/"optchat_engine"/"plugin.yaml").read_text().splitlines()
                    if line.startswith("version:"))
-    destination = build(root,root/"dist"/f"optchat-hermes-{version}.zip")
+    destination = build(root,root/"dist"/f"optchat-engine-hermes-{version}.zip")
     digest = hashlib.sha256(destination.read_bytes()).hexdigest()
     (destination.parent/"SHA256SUMS").write_text(digest+"  "+destination.name+"\n")
     print(destination)

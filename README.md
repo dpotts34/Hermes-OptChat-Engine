@@ -1,6 +1,6 @@
-# Hermes OptChat Plugin
+# OptChat Engine for Hermes
 
-> This idea is entirely [Victor Taelin](https://x.com/VictorTaelin)'s I just built it in the form of a Hermes plugin. Please check out [his gist on this](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449) and [original OptMem](https://github.com/VictorTaelin/OptMem) repo!
+> **Credits.** The idea is entirely [Victor Taelin](https://x.com/VictorTaelin)'s: see [his gist on this](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449) and the [original OptMem](https://github.com/VictorTaelin/OptMem) repo. [Dinkum](https://github.com/Dinkum) built it as a Hermes plugin in [Dinkum/Hermes-OptChat-Plugin](https://github.com/Dinkum/Hermes-OptChat-Plugin). OptChat Engine is a fork of that plugin, renamed so it does not collide with other plugins called `optchat`. It runs as a Hermes context engine (plugin id `optchat_engine`) and adds logical history recovery, one shared archive writer per session, idle release between Hermes apps, and bounded resume for very long chats.
 
 Manage agents instead of *agent context* by using an endless, continually compressed chat thread. The chat thread becomes the agent memory. Context gets compressed into a binary tree that gets zoomed into as needed. No context rot yet we get infinite context with a constant size.
 
@@ -45,8 +45,8 @@ Run these commands from any directory:
 
 ```sh
 hermes profile create chatmem --clone-from default --no-alias
-hermes -p chatmem plugins install Dinkum/Hermes-OptChat-Plugin/optchat --enable
-hermes -p chatmem optchat setup
+hermes -p chatmem plugins install dpotts34/Hermes-OptChat-Engine/optchat_engine --enable
+hermes -p chatmem optchat_engine setup
 ```
 
 This creates an isolated `chatmem` profile with OptChat enabled. Your normal Hermes configuration stays unchanged.
@@ -67,7 +67,7 @@ hermes -p chatmem --resume latest
 
 History is archived and summarized automatically. The agent can zoom into older summaries or search original messages when it needs details. `/new` starts a separate archive.
 
-Inspect your archives with `hermes -p chatmem optchat status`.
+Inspect your archives with `hermes -p chatmem optchat_engine status`.
 
 ## How it works
 
@@ -143,11 +143,11 @@ from pprint import pprint
 import sys
 from utils import fast_safe_load
 
-from optchat.config import Settings
-from optchat.recovery import recover_archive
+from optchat_engine.config import Settings
+from optchat_engine.recovery import recover_archive
 
 archive, state, destination, session, config = sys.argv[1:]
-settings = Settings(**(fast_safe_load(Path(config).read_text()) or {}).get("optchat", {}))
+settings = Settings(**(fast_safe_load(Path(config).read_text()) or {}).get("optchat_engine", {}))
 report = recover_archive(
     archive, state, destination, session,
     settings=settings, budget=settings.view_bytes,
@@ -165,7 +165,8 @@ root or destination session.
 
 After reviewing the report, keep Hermes stopped and move the existing session
 directory aside before placing the recovered `destination` at
-`<profile-home>/optchat/<sha256-of-session-id>`. Do not replace `state.db` or other
+`<profile-home>/optchat/<sha256-of-session-id>` (the archive directory keeps the
+`optchat` name). Do not replace `state.db` or other
 sessions, and do not remove or relocate the preserved `SOURCE_ARCHIVE`. Resume that
 same session with the matching core and plugin. Recovery does not run a model;
 uncached summaries are prepared on resume and may require substantial provider work
@@ -204,7 +205,7 @@ increase the history budget to make the cutover pass.
 
 ### Migrating cached summary limits
 
-`optchat.recovery.migrate_summary_limits` creates a new generation while keeping
+`optchat_engine.recovery.migrate_summary_limits` creates a new generation while keeping
 original event addresses, identities, attachments and the saved view. Conforming
 nodes are imported unchanged; only incompatible nodes in that view are
 recompressed from their previous summaries. This avoids replaying the full log,
@@ -213,9 +214,9 @@ remain authoritative.
 
 ```python
 from dataclasses import replace
-from optchat.config import Settings
-from optchat.engine import HostSummary
-from optchat.recovery import migrate_summary_limits
+from optchat_engine.config import Settings
+from optchat_engine.engine import HostSummary
+from optchat_engine.recovery import migrate_summary_limits
 
 def migrate_offline(archive, destination_root, runtime):
     settings = replace(Settings.load(), summary_boundary="event",
@@ -229,7 +230,7 @@ def migrate_offline(archive, destination_root, runtime):
 
 `runtime` is the same in-memory provider/model routing dictionary supplied to
 `OptChatEngine`, not a credential file to publish. The configured
-`optchat_summary` route is retained. Stop the source writer or use a consistent
+`optchat_engine_summary` route is retained. Stop the source writer or use a consistent
 offline snapshot. The destination must be new. Unrecovered provider failures or
 invalid generated summaries prevent publication; supported batch transport can
 recover through real singleton calls. Short sources are copied without a call.

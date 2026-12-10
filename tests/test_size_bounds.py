@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from optchat.config import Settings
-from optchat.store import Store
-from optchat.worker import Worker
+from optchat_engine.config import Settings
+from optchat_engine.store import Store
+from optchat_engine.worker import Worker
 from test_identity_recovery import engine_at, workspace
 
 

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from optchat.config import Settings
-from optchat.store import Store
-from optchat.worker import Worker
+from optchat_engine.config import Settings
+from optchat_engine.store import Store
+from optchat_engine.worker import Worker
 from test_identity_recovery import SESSION, engine_at, message, tool_result, workspace
 
 
@@ -34,7 +34,7 @@ def test_stricter_byte_policy_requires_new_generation_and_preserves_old_cache(tm
 
 
 def test_sparse_oversized_cover_migrates_without_losing_originals_or_replaying_history(tmp_path):
-    from optchat.recovery import migrate_summary_limits
+    from optchat_engine.recovery import migrate_summary_limits
     settings = Settings(chunk_limit='sentences', view_bytes=4096, summary_tries=1)
     old = Store(tmp_path / 'old', 'main', 4096, settings)
     original = 'é' * 900
@@ -59,7 +59,7 @@ def test_sparse_oversized_cover_migrates_without_losing_originals_or_replaying_h
                                model='fixture', provider='none', usage=SimpleNamespace())
 
     # Worker usage is a dataclass supplied by the host adapter.
-    from optchat.engine import Usage
+    from optchat_engine.engine import Usage
     def measured_summary(messages):
         result = summarize(messages)
         result.usage = Usage()
@@ -93,8 +93,8 @@ def test_sparse_oversized_cover_migrates_without_losing_originals_or_replaying_h
 
 @pytest.mark.parametrize("failure", ["provider_error", "empty_summary"])
 def test_failed_migration_never_publishes_a_generation(tmp_path, failure):
-    from optchat.recovery import migrate_summary_limits
-    from optchat.engine import Usage
+    from optchat_engine.recovery import migrate_summary_limits
+    from optchat_engine.engine import Usage
     old = Store(tmp_path / 'old', 'main', 128000, Settings(chunk_limit='sentences'))
     try:
         old.append('message:0', 'user', 'Important original. ' * 100)
@@ -117,8 +117,8 @@ def test_failed_migration_never_publishes_a_generation(tmp_path, failure):
 
 
 def test_migration_keeps_older_audit_generations_retrievable_without_reviving_them(workspace, engine_at):
-    from optchat.recovery import migrate_summary_limits
-    from optchat.engine import Usage
+    from optchat_engine.recovery import migrate_summary_limits
+    from optchat_engine.engine import Usage
     import json
     root, home, database = workspace
     original = 'é' * 900
@@ -195,8 +195,8 @@ def test_recipe_view_batches_to_half_and_restores_the_saved_cover(tmp_path):
 
 
 def test_withdrawal_after_migration_rebuilds_exposed_descendants_from_originals(tmp_path):
-    from optchat.recovery import migrate_summary_limits
-    from optchat.engine import Usage
+    from optchat_engine.recovery import migrate_summary_limits
+    from optchat_engine.engine import Usage
     settings = Settings(chunk_limit='sentences')
     old = Store(tmp_path / 'old', 'main', 128000, settings)
     originals = [f'Original instruction {i}: ' + 'é' * 900 for i in range(8)]

@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from optchat.recovery import recover_archive
+from optchat_engine.recovery import recover_archive
 from test_identity_recovery import (
     PNG_BYTES, SESSION, SETTINGS, engine_at, legacy_archive, message, tool_result, workspace,
 )

@@ -4,11 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from optchat.config import Settings
-from optchat.engine import Usage
-from optchat.recovery import migrate_summary_limits
-from optchat.store import Store
-from optchat.worker import Worker
+from optchat_engine.config import Settings
+from optchat_engine.engine import Usage
+from optchat_engine.recovery import migrate_summary_limits
+from optchat_engine.store import Store
+from optchat_engine.worker import Worker
 
 
 def test_migrated_coldresume_uses_retained_cover_for_the_next_summary(tmp_path):
