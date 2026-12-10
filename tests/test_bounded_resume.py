@@ -4,9 +4,9 @@ import sqlite3
 
 import pytest
 
-from optchat import identity
-from optchat.config import Settings
-from optchat.store import Store
+from optchat_engine import identity
+from optchat_engine.config import Settings
+from optchat_engine.store import Store
 from persistence.conversation.messages import NewMessage
 from persistence.conversation.sessions import NewSession
 from persistence_assembly import open_persistence, profile_scope

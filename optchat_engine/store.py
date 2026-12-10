@@ -158,7 +158,7 @@ class Store:
                 ).fetchone()):
             raise RuntimeError(
                 "Cached summaries exceed the selected UTF-8 byte limit; use "
-                "optchat.recovery.migrate_summary_limits with a NEW destination "
+                "optchat_engine.recovery.migrate_summary_limits with a NEW destination "
                 "generation before resuming. The existing archive is unchanged."
             )
 
@@ -172,7 +172,7 @@ class Store:
                 raise RuntimeError(f"This archive uses summary_boundary={boundary}; start a new Hermes session for {self.settings.summary_boundary}")
             identity = self.db.execute("SELECT value FROM meta WHERE key='identity_schema'").fetchone()
             if populated and identity is None:
-                raise RuntimeError("Legacy OptChat archive requires offline recovery: use optchat.recovery.recover_archive with a consistent Hermes database and a NEW destination root; the original archive is unchanged")
+                raise RuntimeError("Legacy OptChat archive requires offline recovery: use optchat_engine.recovery.recover_archive with a consistent Hermes database and a NEW destination root; the original archive is unchanged")
             if identity is not None and identity[0] != "1":
                 raise RuntimeError("Unsupported OptChat identity schema; recover into a new archive")
         self._check_cached_limits(self.settings)

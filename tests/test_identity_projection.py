@@ -4,7 +4,7 @@ import os
 import sqlite3
 
 import pytest
-from optchat.config import Settings
+from optchat_engine.config import Settings
 from test_identity_recovery import SESSION, message, store_at, workspace
 
 
@@ -147,8 +147,8 @@ def test_reactivated_cached_leaves_restore_missing_parent_work(workspace):
 
 
 def test_cached_summary_range_remains_auditable_after_an_edit(workspace):
-    from optchat.engine import OptChatEngine
-    from optchat.worker import Worker
+    from optchat_engine.engine import OptChatEngine
+    from optchat_engine.worker import Worker
     root,home,db = workspace
     message(db,1,"question","Old question")
     message(db,2,"answer","Unchanged assistant",role="assistant")

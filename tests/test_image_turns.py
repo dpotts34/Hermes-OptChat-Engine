@@ -3,7 +3,7 @@ import copy
 
 import pytest
 
-from optchat.hermes_compat import ContextEngineError
+from optchat_engine.hermes_compat import ContextEngineError
 from test_identity_recovery import PNG_BYTES, engine_at, message, workspace
 
 image_routing = pytest.importorskip("agent.image_routing")

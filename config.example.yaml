@@ -1,9 +1,9 @@
 plugins:
   # Enable the OptChat plugin and its retrieval tools.
-  enabled: [optchat]
+  enabled: [optchat_engine]
 context:
   # Use OptChat to select the conversation history sent to the model.
-  engine: optchat
+  engine: optchat_engine
 memory:
   # Disable Hermes's separate built-in memory store.
   memory_enabled: false
@@ -22,17 +22,17 @@ sessions:
   # Message-count limit when resuming a session; 0 disables the limit.
   max_resume_messages: 0
 auxiliary:
-  optchat_summary:
+  optchat_engine_summary:
     # Use the active conversation's model and provider for summaries.
     provider: auto
     # Request low reasoning effort for summary calls where supported.
     reasoning_effort: low
-    # Default auxiliary timeout in seconds; optchat.summary_timeout overrides it.
+    # Default auxiliary timeout in seconds; optchat_engine.summary_timeout overrides it.
     timeout: 60
   background_review:
     # Disable Hermes's separate background review of the conversation.
     enabled: false
-optchat:
+optchat_engine:
   # Summary leaves cover individual events or completed user turns.
   # A boundary is fixed once a session archive contains events.
   summary_boundary: event  # event | user_turn

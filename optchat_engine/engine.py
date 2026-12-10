@@ -20,7 +20,7 @@ from .hermes_compat import ContextEngineError, image_turn_cut
 from .store import VIEW_ACK, ArchiveInUse, Store, encoded, size, visible
 from .worker import Worker
 
-STATE = sys.modules.setdefault("_optchat_runtime", SimpleNamespace(engines={}, lock=threading.RLock()))
+STATE = sys.modules.setdefault("_optchat_engine_runtime", SimpleNamespace(engines={}, lock=threading.RLock()))
 logger = logging.getLogger(__name__)
 # One archive writer per (home, session) in this process. Hermes may build a new agent, so a new engine,
 # for a session whose old agent it only soft-released (cache eviction never ends the session), so engines
@@ -173,9 +173,9 @@ class HostSummary:
     def destination(self, runtime):
         from agent import auxiliary_client as aux
         with aux.scoped_runtime_main(runtime):
-            provider,model,base_url,api_key,api_mode = aux._resolve_task_provider_model("optchat_summary")
+            provider,model,base_url,api_key,api_mode = aux._resolve_task_provider_model("optchat_engine_summary")
             client,model,provider,effective = aux._resolve_call_client(
-                "optchat_summary",provider=None,model=None,base_url=None,api_key=None,
+                "optchat_engine_summary",provider=None,model=None,base_url=None,api_key=None,
                 resolved_provider=provider,resolved_model=model,resolved_base_url=base_url,
                 resolved_api_key=api_key,resolved_api_mode=api_mode,main_runtime=runtime,async_mode=False)
         if isinstance(client,aux.AnthropicAuxiliaryClient):
@@ -210,14 +210,14 @@ class HostSummary:
         planned = self.plan(messages,destination)
         route = {}
         extra = {"extra_body":{"response_format":{"type":"json_object"}}} if structured else {}
-        scope = dict(task=_get_auxiliary_task_config("optchat_summary"),destination=destination,prefix=planned[:3])
+        scope = dict(task=_get_auxiliary_task_config("optchat_engine_summary"),destination=destination,prefix=planned[:3])
         key = self.cache_prefix(messages,runtime,scope)
         if destination["api_mode"] == "anthropic_messages" and not has_cache_mark(planned[:3]):
             key = None
         written = self.begin_cache_write(key)
         success = False
         try:
-            response = call_llm(task="optchat_summary", messages=planned,
+            response = call_llm(task="optchat_engine_summary", messages=planned,
                                 main_runtime=runtime, max_tokens=max_tokens,
                                 timeout=self.settings.summary_timeout, route_info=route,**extra)
             success = bool(response.choices[0].message.content) and (
@@ -258,7 +258,7 @@ class HostSummary:
 
 
 class OptChatEngine(ContextEngine):
-    name = "optchat"
+    name = "optchat_engine"
     emit_automatic_compaction_status = False
 
     def __init__(self, settings=None, summarizer=None):

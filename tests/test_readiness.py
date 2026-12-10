@@ -6,10 +6,10 @@ import unittest
 
 import pytest
 
-from optchat.config import Settings
-from optchat.store import Store
-from optchat.worker import Worker
-from optchat.hermes_compat import ContextEngineError
+from optchat_engine.config import Settings
+from optchat_engine.store import Store
+from optchat_engine.worker import Worker
+from optchat_engine.hermes_compat import ContextEngineError
 from test_identity_recovery import engine_at, message, workspace
 
 def original_text(store, event):

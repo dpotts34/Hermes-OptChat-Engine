@@ -9,8 +9,8 @@ from dataclasses import replace
 
 import pytest
 
-import optchat
-from optchat.store import Store
+import optchat_engine
+from optchat_engine.store import Store
 from test_identity_recovery import SESSION, SETTINGS, engine_at, message, tool_result, workspace
 
 IDLE = replace(SETTINGS, idle_release_seconds=0.2, idle_release_max_seconds=30)
@@ -74,7 +74,7 @@ def test_hooks_reopen_released_memory(workspace, engine_at):
     message(conn, 1, "first", "Remember the code ORCHID-17.")
     engine = engine_at(IDLE)
     assert wait_until(lambda: lock_free(engine))
-    optchat.pre_tool(session_id=SESSION, tool_call_id="call-1", tool_name="read", args={})
+    optchat_engine.pre_tool(session_id=SESSION, tool_call_id="call-1", tool_name="read", args={})
     assert not lock_free(engine)
 
 

@@ -22,12 +22,12 @@ def prepare_configuration(home, *, check_backup=True):
     config = Path(home)/"config.yaml"
     raw = config.read_text() if config.exists() else ""
     cfg = yaml.safe_load(raw) or {}
-    if cfg.get("context",{}).get("engine","compressor") not in ("compressor","optchat"):
+    if cfg.get("context",{}).get("engine","compressor") not in ("compressor","optchat_engine"):
         raise ValueError("This home already uses another context engine; choose a separate Hermes home")
     enabled = cfg.setdefault("plugins",{}).setdefault("enabled",[])
-    if "optchat" not in enabled:
-        enabled.append("optchat")
-    cfg.setdefault("context",{})["engine"] = "optchat"
+    if "optchat_engine" not in enabled:
+        enabled.append("optchat_engine")
+    cfg.setdefault("context",{})["engine"] = "optchat_engine"
     cfg.setdefault("memory",{}).update(memory_enabled=False,user_profile_enabled=False,provider="none")
     cfg.setdefault("compression",{}).update(enabled=False,idle_compact_after_seconds=0,proactive_prune_tokens=0)
     cfg.setdefault("auxiliary",{}).setdefault("background_review",{})["enabled"] = False
