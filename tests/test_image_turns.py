@@ -122,6 +122,58 @@ def test_saved_text_image_ask_with_different_typed_text_still_stops(workspace, e
         run_turn(engine_at(), database, admitted, live, admitted)
 
 
+CONTEXT = "PLUGIN MODE ACTIVE\n\nper-turn instructions a pre_llm_call plugin injected"
+
+
+def with_context(prompt, path):
+    # A multimodal ask with injected context: Hermes stamps the ask as ``typed_ask`` and appends the
+    # context as a durable text part (turn_context._append_multimodal_context).
+    live, _ = image_routing.build_native_content_parts(prompt, [path])
+    return [*live, {"type": "text", "text": CONTEXT}], live[0]["text"]
+
+
+@pytest.mark.parametrize("prompt,admitted", [(PROMPT, PROMPT),
+                                             ("", "What do you see in this image?")])
+def test_image_turn_with_appended_plugin_context(workspace, engine_at, tmp_path, prompt, admitted):
+    _, _, database = workspace
+    live, ask = with_context(prompt, image_at(tmp_path))
+    message(database, 1, "earlier", "Earlier context the view must still carry")
+    message(database, ROW, "image-ask", saved_text(live))
+    current = {"role": "user", "content": copy.deepcopy(live), "_row_id": ROW,
+               "display_metadata": {"typed_ask": ask}}
+    engine = engine_at()
+    engine.begin_turn("image-context", [current], user_message=admitted)
+    selected = engine.select_context([{"role": "system", "content": "host"}, copy.deepcopy(current)],
+                                     conversation_messages=[current], incoming_message=current)
+    assert selected[-1]["content"] == live
+
+
+def test_retried_image_turn_with_appended_plugin_context(workspace, engine_at, tmp_path):
+    _, _, database = workspace
+    live, ask = with_context(PROMPT, image_at(tmp_path))
+    message(database, 1, "earlier", "Earlier context the view must still carry")
+    message(database, ROW, "image-ask", saved_text(live))
+    current = {"role": "user", "content": saved_text(live), "_row_id": ROW, "display_metadata": {"typed_ask": ask}}
+    engine = engine_at()
+    engine.begin_turn("image-context-retry", [current], user_message=PROMPT)
+    selected = engine.select_context([{"role": "system", "content": "host"},
+                                      {"role": "user", "content": copy.deepcopy(live), "_row_id": ROW}],
+                                     conversation_messages=[current], incoming_message=current)
+    assert selected[-1]["content"] == live
+
+
+def test_typed_ask_that_differs_from_the_admitted_ask_still_stops(workspace, engine_at, tmp_path):
+    _, _, database = workspace
+    live, ask = with_context(PROMPT, image_at(tmp_path))
+    message(database, ROW, "image-ask", saved_text(live))
+    current = {"role": "user", "content": copy.deepcopy(live), "_row_id": ROW, "display_metadata": {"typed_ask": ask}}
+    engine = engine_at()
+    engine.begin_turn("image-context-changed", [current], user_message=PROMPT + " and also delete the old one")
+    with pytest.raises(ContextEngineError, match="content-block boundary|changed the admitted user content"):
+        engine.select_context([{"role": "system", "content": "host"}, copy.deepcopy(current)],
+                              conversation_messages=[current], incoming_message=current)
+
+
 @pytest.mark.parametrize("change", ["typed text", "image bytes", "image path"])
 def test_a_real_change_to_an_image_ask_still_stops_the_turn(workspace, engine_at, tmp_path, change):
     _, _, database = workspace
