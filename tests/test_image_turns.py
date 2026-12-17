@@ -70,6 +70,58 @@ def test_text_mode_image_turn_keeps_the_vision_note(workspace, engine_at, tmp_pa
     assert selected[-1]["content"] == live
 
 
+def saved_text(live):
+    # Hermes hands pre_llm_call the gateway's saved row: text parts kept, each image a ``[screenshot]`` line.
+    from session_rules.turns import _durable_content
+    return _durable_content(live)
+
+
+def run_replayed_turn(engine, database, saved, wire, admitted):
+    # A row rebuilt from the session DB stays text; only the wire copy gets its image back (image_replay).
+    message(database, 1, "earlier", "Earlier context the view must still carry")
+    message(database, ROW, "image-ask", saved)
+    current = {"role": "user", "content": saved, "_row_id": ROW}
+    engine.begin_turn("image-replay", [current], user_message=admitted)
+    return engine.select_context([{"role": "system", "content": "host"},
+                                  {"role": "user", "content": copy.deepcopy(wire), "_row_id": ROW}],
+                                 conversation_messages=[current], incoming_message=current)
+
+
+def test_gateway_image_turn_admitted_as_its_saved_text(workspace, engine_at, tmp_path):
+    # Mobile app: the live row is text + image parts; the admitted ask is the saved "...\n[screenshot]" text.
+    _, _, database = workspace
+    live, _ = image_routing.build_native_content_parts(PROMPT, [image_at(tmp_path)])
+    selected = run_turn(engine_at(), database, saved_text(live), live, saved_text(live))
+    assert selected[-1]["content"] == live
+
+
+def test_retried_image_turn_replayed_from_its_saved_row(workspace, engine_at, tmp_path):
+    _, _, database = workspace
+    live, _ = image_routing.build_native_content_parts(PROMPT, [image_at(tmp_path)])
+    selected = run_replayed_turn(engine_at(), database, saved_text(live), live, saved_text(live))
+    assert selected[-1]["content"] == live
+    assert "Earlier context the view must still carry" in str(selected)
+
+
+def test_follow_up_merged_onto_an_unanswered_image_row(workspace, engine_at, tmp_path):
+    # The replayed wire copy of the merged row splits around the image; the tail is the new ask alone.
+    _, _, database = workspace
+    live, _ = image_routing.build_native_content_parts(PROMPT, [image_at(tmp_path)])
+    follow_up = "what about the colours?"
+    wire = [*live, {"type": "text", "text": "\n" + follow_up}]
+    selected = run_replayed_turn(engine_at(), database, saved_text(wire), wire, follow_up)
+    assert selected[-1]["content"] == [{"type": "text", "text": follow_up}]
+
+
+def test_saved_text_image_ask_with_different_typed_text_still_stops(workspace, engine_at, tmp_path):
+    _, _, database = workspace
+    path = image_at(tmp_path)
+    admitted = saved_text(image_routing.build_native_content_parts(PROMPT, [path])[0])
+    live, _ = image_routing.build_native_content_parts(PROMPT + " and also delete the old one", [path])
+    with pytest.raises(ContextEngineError, match="content-block boundary|changed the admitted user content"):
+        run_turn(engine_at(), database, admitted, live, admitted)
+
+
 @pytest.mark.parametrize("change", ["typed text", "image bytes", "image path"])
 def test_a_real_change_to_an_image_ask_still_stops_the_turn(workspace, engine_at, tmp_path, change):
     _, _, database = workspace

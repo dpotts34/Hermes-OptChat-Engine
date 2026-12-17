@@ -16,7 +16,7 @@ from agent.context_engine import ContextEngine
 
 from . import batch
 from .config import Settings
-from .hermes_compat import ContextEngineError, image_turn_cut
+from .hermes_compat import ContextEngineError, image_turn_cut, saved_text, saved_text_cut, saved_text_turn_cut
 from .store import VIEW_ACK, ArchiveInUse, Store, encoded, size, visible
 from .worker import Worker
 
@@ -494,6 +494,10 @@ class OptChatEngine(ContextEngine):
                 hits = [(k,len(p["text"])-len(query)) for k,p in enumerate(content)
                         if isinstance(p,dict) and isinstance(p.get("text"),str) and p["text"].endswith(query)]
                 if len(hits) != 1:
+                    # A gateway image ask arrives as its saved row ("...\n[screenshot]"); match it
+                    # through Hermes's saved-row projection of the live parts.
+                    hits = [cut] if (cut := saved_text_turn_cut(content, self.user_content)) else hits
+                if len(hits) != 1:
                     raise RuntimeError("The current ask has no unambiguous content-block boundary")
                 self.cut_offset = hits[0]
             elif (image_cut := image_turn_cut(content, self.user_content)) is not None:
@@ -512,13 +516,20 @@ class OptChatEngine(ContextEngine):
         assembled = suffix[0][1].get("content")
         anchor = self.wire_anchor
         if isinstance(anchor,str):
-            matches = isinstance(assembled,str) and assembled.startswith(anchor)
+            # A row rebuilt from the session DB stays text; image_replay gives only the wire copy
+            # its images back, so compare that copy through Hermes's saved-row projection.
+            wire_text = assembled if isinstance(assembled,str) else saved_text(assembled) if isinstance(assembled,list) else None
+            matches = isinstance(wire_text,str) and wire_text.startswith(anchor)
         else:
             matches = isinstance(assembled,list) and assembled[:len(anchor)] == anchor
         if not matches:
             raise RuntimeError("Hermes removed the current turn's working anchor")
         tail = copy.deepcopy(request_messages[suffix[0][0]:])
         block, offset = self.cut_offset
+        if block is None and isinstance(assembled,list):
+            if (cut := saved_text_cut(tail[0]["content"],offset)) is None:
+                raise RuntimeError("Hermes removed the current turn's working anchor")
+            block, offset = cut
         if block is None:
             tail[0]["content"] = assembled[offset:]
         else:

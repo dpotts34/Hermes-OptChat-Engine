@@ -8,6 +8,10 @@ Image turns have two copies of the same ask: the admitted form (persisted and gi
 ``pre_llm_call``) ends with ``@image:<path>`` lines; the model-facing form carries the images
 as parts with ``[Image attached at: <path>]`` hints (native input) or leading vision notes
 (text input). ``image_turn_cut`` matches the two through Hermes's own note parser.
+
+A gateway image turn (the mobile app) admits its saved row instead: the text parts with a
+``[screenshot]`` line per image, while the model copy keeps the parts. ``saved_text_turn_cut`` and
+``saved_text_cut`` locate the ask in those parts through Hermes's own saved-row projection.
 """
 
 import re
@@ -101,3 +105,51 @@ def image_turn_cut(live, admitted):
     if len(refs) != len(images) or not _same_ask(part["text"], ask, refs, split_image_notes):
         return None
     return (block, 0)
+
+
+def _saved_part_text(part):
+    """Hermes's saved-row text for one content part (an image becomes ``[screenshot]``), or None
+    when the saved row drops the part or this core has no projection."""
+    try:
+        from session_rules.turns import _durable_content
+    except ImportError:
+        return None
+    text = _durable_content([part])
+    return text if isinstance(text, str) else None
+
+
+def saved_text(parts):
+    """``parts`` as Hermes saves them: each kept part's text joined by newlines, or None."""
+    texts = [t for t in map(_saved_part_text, parts) if t is not None]
+    return "\n".join(texts) if texts and len(texts) == sum(isinstance(p, dict) for p in parts) else None
+
+
+def saved_text_cut(parts, offset):
+    """``(block, offset)`` in ``parts`` where character ``offset`` of their saved text begins, or None.
+
+    The cut must land at the start of a part or inside a text part; anything else (inside an image
+    marker, on a joining newline, past the end) is ambiguous and returns None.
+    """
+    start = 0
+    for block, part in enumerate(parts):
+        text = _saved_part_text(part)
+        if text is None:
+            return None
+        if offset == start:
+            return block, 0
+        if start < offset < start + len(text):
+            if not isinstance(part, dict) or part.get("type") not in _TEXT_TYPES:
+                return None
+            return block, offset - start
+        start += len(text) + 1
+    return None
+
+
+def saved_text_turn_cut(live, admitted):
+    """Where the admitted saved-row ask begins in the live parts: the one block from which the rest
+    projects to exactly ``admitted``. None when no block or more than one does."""
+    if not (isinstance(live, list) and isinstance(admitted, str)
+            and any(isinstance(p, dict) and p.get("type") not in _TEXT_TYPES for p in live)):
+        return None
+    blocks = [k for k in range(len(live)) if saved_text(live[k:]) == admitted]
+    return (blocks[0], 0) if len(blocks) == 1 else None
