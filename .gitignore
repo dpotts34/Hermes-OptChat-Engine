@@ -13,7 +13,6 @@ dist/
 # Local validation artifacts stay outside public sources.
 /evidence/
 .private-evidence/
-AGENTS.md
 wiki/
 .agents/
 .codex/
