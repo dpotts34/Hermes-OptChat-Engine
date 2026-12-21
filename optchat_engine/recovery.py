@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .config import Settings
 from .identity import call_occurrences, components, connect_snapshot, current_rows, decoded, dumps, fingerprint
-from .store import Store, encoded, initialize_audit, leaf_text, visible
+from .store import Store, encoded, has_gaps, initialize_audit, leaf_text, live_sql, visible
 
 RECOVERY_VERSION = "5"
 
@@ -187,7 +187,7 @@ def _reuse(source, store, event_map, report):
         if not mapped or mapped[0] is None or mapped[0] % n or mapped != list(range(mapped[0],mapped[0]+n)):
             continue
         target = mapped[0]
-        if n > 1 and not store.valid_span(target,n):
+        if n > 1 and not store.valid_span(target,n) or store.state(target,n):
             continue
         if n == 1:
             # Projection/capping is part of a leaf's source contract.
@@ -464,6 +464,12 @@ def migrate_summary_limits(source_archive, destination_root, *, settings, summar
                     # Prune only the unpublished active cache. Its immutable
                     # historical children remain in the separate audit table.
                     with target:
+                        if has_gaps(target):
+                            target.execute("DROP TRIGGER revised_no_delete")
+                            target.execute("DELETE FROM revised_nodes WHERE length(CAST(text AS BLOB))>?",
+                                           (settings.summary_limit.maximum,))
+                            target.execute("""CREATE TRIGGER revised_no_delete BEFORE DELETE ON revised_nodes
+                                BEGIN SELECT RAISE(ABORT,'summaries are immutable'); END""")
                         target.execute("DROP TRIGGER nodes_no_delete")
                         target.execute("DELETE FROM nodes WHERE length(CAST(text AS BLOB))>?",
                                        (settings.summary_limit.maximum,))
@@ -483,11 +489,11 @@ def migrate_summary_limits(source_archive, destination_root, *, settings, summar
                 for start,n in parts:
                     if store.node(start,n) is not None:
                         continue
-                    old = source.execute("SELECT text FROM nodes WHERE start=? AND n=?",
-                                         (start,n)).fetchone()
+                    old = source.execute("SELECT "+live_sql("text","?1","?2",has_gaps(source)),
+                                         (start,n)).fetchone()[0]
                     if old is None and n != 1:
                         raise ValueError("The persisted view contains an unbuilt parent; settle it before migration")
-                    text = old[0] if old else store.summary_source(start)
+                    text = old if old else store.summary_source(start)
                     action = ("Recompress this preserved historical summary for a new cache generation"
                               if old else "Compress this historical message")
                     worker.snapshots[(start,n)] = SummaryJob(
@@ -499,9 +505,9 @@ def migrate_summary_limits(source_archive, destination_root, *, settings, summar
                                   "source_bytes": len(text.encode("utf-8"))})
                 _build_migration_jobs(worker,jobs,progress)
                 for start,n,_,_ in jobs:
-                    row = store.db.execute("SELECT text,metrics FROM nodes WHERE start=? AND n=?",
+                    row = store.db.execute(f"SELECT {live_sql('text','?1','?2')},{live_sql('metrics','?1','?2')}",
                                            (start,n)).fetchone()
-                    if row is None or not store.can_copy(row[0]) or "fallback" in json.loads(row[1]):
+                    if row[0] is None or not store.can_copy(row[0]) or "fallback" in json.loads(row[1]):
                         raise RuntimeError("Migration could not produce a valid summary; no generation published")
                     if progress:
                         progress(f"OptChat migration committed {start}+{n}")

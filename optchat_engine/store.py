@@ -52,6 +52,30 @@ def leaf_text(db, boundary, start, raw=False):
     return "\n".join(out)
 
 
+WITHDRAWN = "(withdrawn)"
+
+
+def has_gaps(db):
+    """Whether this archive records withdrawn slots (older preserved generations do not)."""
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name='gaps'").fetchone() is not None
+
+
+def live_sql(column, start, n, gaps=True):
+    """SQL for the current summary of start+n: the one built for exactly the messages now withdrawn in it."""
+    plain = f"(SELECT {column} FROM nodes WHERE start={start} AND n={n})"
+    if not gaps:
+        return plain
+    return f"""CASE WHEN EXISTS (SELECT 1 FROM gaps WHERE start={start} AND n={n})
+        THEN (SELECT r.{column} FROM gaps g JOIN revised_nodes r ON r.start=g.start AND r.n=g.n AND r.state=g.state
+              WHERE g.start={start} AND g.n={n}) ELSE {plain} END"""
+
+
+def merge_source(a, b):
+    """Two sibling lines to merge; a withdrawn side adds nothing, so its sibling is copied as is."""
+    lines = [text for text in (a,b) if text != WITHDRAWN]
+    return "\n".join(lines) if lines else WITHDRAWN
+
+
 VIEW_ACK = "(The view continues in the next message.)"
 
 
@@ -124,6 +148,8 @@ class ArchiveInUse(RuntimeError):
 
 
 class Store:
+    gaps = True
+
     def __init__(self, root, session, budget, settings=None):
         from .config import Settings
         self.settings = settings or Settings()
@@ -150,12 +176,12 @@ class Store:
             raise
 
     def _check_cached_limits(self, settings):
-        if (settings.chunk_limit == "bytes"
-                and self.db.execute("SELECT 1 FROM sqlite_master WHERE name='nodes'").fetchone()
+        if settings.chunk_limit == "bytes" and any(
+                self.db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(table,)).fetchone()
                 and self.db.execute(
-                    "SELECT 1 FROM nodes WHERE length(CAST(text AS BLOB))>? LIMIT 1",
+                    f"SELECT 1 FROM {table} WHERE length(CAST(text AS BLOB))>? LIMIT 1",
                     (settings.summary_limit.maximum,),
-                ).fetchone()):
+                ).fetchone() for table in ("nodes","revised_nodes")):
             raise RuntimeError(
                 "Cached summaries exceed the selected UTF-8 byte limit; use "
                 "optchat_engine.recovery.migrate_summary_limits with a NEW destination "
@@ -185,6 +211,15 @@ class Store:
             CREATE TABLE IF NOT EXISTS nodes (
                 start INTEGER, n INTEGER, text TEXT NOT NULL, metrics TEXT NOT NULL,
                 PRIMARY KEY(start,n));
+            CREATE TABLE IF NOT EXISTS gaps (
+                start INTEGER, n INTEGER, state TEXT NOT NULL, PRIMARY KEY(start,n));
+            CREATE TABLE IF NOT EXISTS revised_nodes (
+                start INTEGER, n INTEGER, state TEXT NOT NULL, text TEXT NOT NULL, metrics TEXT NOT NULL,
+                PRIMARY KEY(start,n,state));
+            CREATE TRIGGER IF NOT EXISTS revised_no_update BEFORE UPDATE ON revised_nodes
+                BEGIN SELECT RAISE(ABORT,'summaries are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS revised_no_delete BEFORE DELETE ON revised_nodes
+                BEGIN SELECT RAISE(ABORT,'summaries are immutable'); END;
             CREATE TABLE IF NOT EXISTS view (start INTEGER PRIMARY KEY, n INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS summary_view (start INTEGER PRIMARY KEY, n INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -237,15 +272,21 @@ class Store:
         self.plan_key = None
         self.configured = False
         self.configure(self.settings)
+        with self.db:
+            units = {row[0] for row in self.db.execute("SELECT id FROM active_units")}
+            if self.interior_gaps(units) != self.withdrawn():
+                # An archive written before withdrawn messages kept their slot.
+                self.reconcile_active([row[0] for row in self.db.execute("SELECT event FROM event_order ORDER BY ordinal")])
 
     def _queue_eager_jobs(self):
         """Restore missing active leaves and ready compatible parents after recovery."""
         self.db.execute("""INSERT OR IGNORE INTO jobs SELECT u.id,1 FROM active_units u
             LEFT JOIN nodes n ON n.start=u.id AND n.n=1 WHERE n.start IS NULL""")
-        candidates = self.db.execute("""SELECT a.start,a.n*2 FROM nodes a
-            JOIN nodes b ON b.start=a.start+a.n AND b.n=a.n
-            LEFT JOIN nodes p ON p.start=a.start AND p.n=a.n*2
-            WHERE a.start % (a.n*2)=0 AND p.start IS NULL""").fetchall()
+        candidates = self.db.execute(f"""SELECT a.start,a.n*2 FROM
+            (SELECT start,n FROM nodes UNION SELECT start,n FROM revised_nodes) a
+            WHERE a.start % (a.n*2)=0 AND {live_sql("text","a.start","a.n")} IS NOT NULL
+            AND {live_sql("text","a.start+a.n","a.n")} IS NOT NULL
+            AND {live_sql("text","a.start","a.n*2")} IS NULL""").fetchall()
         self.db.executemany("INSERT OR IGNORE INTO jobs VALUES (?,?)",
             ((start,n) for start,n in candidates if self.valid_span(start,n)))
 
@@ -390,7 +431,8 @@ class Store:
                     capture(self.db,i,payload,historical=historical)
                 if self.settings.summary_boundary == "event":
                     self.db.execute("INSERT INTO active_units VALUES (?)", (i,))
-                    self.db.execute("INSERT INTO unit_order VALUES (?,?)",(i,ordinal))
+                    # Withdrawn slots hold positions too, so the unit sequence can be longer.
+                    self.db.execute("INSERT INTO unit_order SELECT ?,coalesce(max(ordinal)+1,0) FROM unit_order",(i,))
                     self.db.execute("INSERT INTO view VALUES (?,1)", (i,))
                     if self.settings.compression_policy == "eager":
                         self.db.execute("INSERT INTO jobs VALUES (?,1)",(i,))
@@ -440,6 +482,35 @@ class Store:
     def can_copy(self, text):
         return self.settings.summary_limit.can_copy(text,max_bytes=self.copy_limit)
 
+    def withdrawn(self):
+        """Units whose message was withdrawn but which keep their slot in the summary tree."""
+        return {row[0] for row in self.db.execute("SELECT start FROM gaps WHERE n=1")}
+
+    def interior_gaps(self, units):
+        # Only a slot with something active after it. A withdrawn suffix is history the next
+        # message replaces, or the current ask while a turn reads the history before it.
+        return set(range(max(units,default=0)))-units
+
+    def mark_withdrawn(self, slots):
+        """Key every span above a withdrawn slot by exactly which messages in it are withdrawn."""
+        spans = {}
+        for unit in sorted(slots):
+            for level in range(33):
+                n = 1 << level
+                spans.setdefault((unit//n*n,n),[]).append(unit)
+        states = [(start,n,hashlib.sha256(",".join(map(str,units)).encode()).hexdigest())
+                  for (start,n),units in spans.items()]
+        self.db.execute("DELETE FROM gaps")
+        self.db.executemany("INSERT INTO gaps VALUES (?,?,?)",states)
+        self.db.executemany("INSERT OR IGNORE INTO revised_nodes VALUES (?,?,?,?,'{}')",
+            ((start,n,state,WITHDRAWN) for start,n,state in states if n == 1))
+
+    def state(self, start, n):
+        """Identifies the withdrawn messages in start+n; empty when there are none."""
+        with self.lock:
+            row = self.db.execute("SELECT state FROM gaps WHERE start=? AND n=?",(start,n)).fetchone()
+            return row[0] if row else ""
+
     def valid_span(self, start, n):
         count, low, high = self.db.execute(
             "SELECT count(*),min(ordinal-id),max(ordinal-id) FROM unit_order WHERE id>=? AND id<?",
@@ -453,6 +524,16 @@ class Store:
             ordered = [r[0] for r in self.db.execute("""SELECT l.id FROM leaves l
                 JOIN active_units u ON u.id=l.id JOIN event_order o ON o.event=l.event_start
                 ORDER BY o.ordinal,l.start_offset,l.id""")]
+        # A withdrawn slot stays right after the unit it followed, so its neighbours can still merge.
+        slots, active, ordered = self.withdrawn(), ordered, []
+        def place(unit):
+            while unit in slots:
+                ordered.append(unit)
+                unit += 1
+        place(0)
+        for unit in active:
+            ordered.append(unit)
+            place(unit+1)
         self.db.execute("DELETE FROM unit_order")
         self.db.executemany("INSERT INTO unit_order VALUES (?,?)",((unit,rank) for rank,unit in enumerate(ordered)))
         self.logical_reorder = ordered != sorted(ordered)
@@ -478,15 +559,19 @@ class Store:
                 AND (SELECT min(ordinal-event)=max(ordinal-event) FROM event_order o WHERE o.event>=l.event_start AND o.event<l.event_stop)
                 AND EXISTS (SELECT 1 FROM active_units u WHERE u.id=l.id)""")}
         previous = {row[0] for row in self.db.execute("SELECT id FROM active_units")}
-        if units == previous and not removed and ordered == old_order:
+        slots, old_slots = self.interior_gaps(units), self.withdrawn()
+        if units == previous and not removed and ordered == old_order and slots == old_slots:
             return
+        if slots != old_slots:
+            self.mark_withdrawn(slots)
         self.db.execute("DELETE FROM active_units")
         self.db.executemany("INSERT INTO active_units VALUES (?)",((unit,) for unit in units))
         self.order_units()
         parts, covered = [], set()
         def retain(start, n):
-            members = [unit for unit in range(start,start+n) if unit in units]
-            if len(members) == n and self.valid_span(start,n):
+            members = [unit for unit in range(start,start+n) if unit in units or unit in slots]
+            if len(members) == n and self.valid_span(start,n) and (
+                    self.node(start,n) is not None or not self.state(start,n)):
                 parts.append((start,n))
                 covered.update(members)
             elif members and n > 1:
@@ -494,17 +579,17 @@ class Store:
                 retain(start+n//2,n//2)
         for start,n in previous_parts:
             retain(start,n)
-        parts.extend((unit,1) for unit in units-covered)
+        parts.extend((unit,1) for unit in (units|slots)-covered)
         self.db.execute("DELETE FROM view")
         self.db.executemany("INSERT INTO view VALUES (?,?)",parts)
         self.db.execute("DELETE FROM summary_view")
         self.db.execute("DELETE FROM meta WHERE key IN ('main_cache_head','summary_epoch','view_target','view_byte_target','summary_view_target','summary_view_byte_target')")
         self.db.execute("INSERT OR REPLACE INTO meta VALUES ('view_epoch',?)",(str(self.view_epoch()+1),))
         for start,n in self.db.execute("SELECT start,n FROM jobs").fetchall():
-            if not self.valid_span(start,n):
+            if not self.valid_span(start,n) or self.node(start,n) is not None:
                 self.db.execute("DELETE FROM jobs WHERE start=? AND n=?",(start,n))
         if self.settings.compression_policy == "eager":
-            for unit in units-previous:
+            for unit in (units-previous)|(slots-old_slots):
                 if self.node(unit,1) is None:
                     self.require(unit,1)
                     continue
@@ -521,8 +606,7 @@ class Store:
         self.plan_key = None
 
     def node(self, start, n):
-        row = self.db.execute("SELECT text FROM nodes WHERE start=? AND n=?", (start, n)).fetchone()
-        return row[0] if row else None
+        return self.db.execute("SELECT "+live_sql("text","?1","?2",self.gaps),(start,n)).fetchone()[0]
 
     def parts(self):
         return [tuple(r) for r in self.db.execute("SELECT v.start,v.n FROM view v JOIN unit_order o ON o.id=v.start ORDER BY o.ordinal")]
@@ -534,8 +618,7 @@ class Store:
             # Bulk-read complete view parts. Historical boundaries and missing
             # ready-prefix parents descend only as far as their available cover.
             table = "summary_view" if summary else "view"
-            rows = self.db.execute(f"""SELECT v.start,v.n,c.text FROM {table} v
-                LEFT JOIN nodes c ON c.start=v.start AND c.n=v.n
+            rows = self.db.execute(f"""SELECT v.start,v.n,{live_sql("text","v.start","v.n")} FROM {table} v
                 JOIN unit_order o ON o.id=v.start
                 WHERE ? IS NULL OR v.start<? ORDER BY o.ordinal""",(end,end)).fetchall()
             def add(start, n, text=None, fetched=False):
@@ -587,9 +670,8 @@ class Store:
 
     def _fit(self, table, end, limit, budget, byte_budget=None, *, next_message=False):
         byte_budget = self.byte_budget if byte_budget is None else byte_budget
-        rows = self.db.execute(f"""SELECT v.start,v.n,c.text,p.text FROM {table} v
-            LEFT JOIN nodes c ON c.start=v.start AND c.n=v.n
-            LEFT JOIN nodes p ON p.start=v.start AND p.n=v.n*2
+        rows = self.db.execute(f"""SELECT v.start,v.n,{live_sql("text","v.start","v.n")},
+            {live_sql("text","v.start","v.n*2")} FROM {table} v
             JOIN unit_order o ON o.id=v.start
             WHERE ? IS NULL OR v.start+v.n<=? ORDER BY o.ordinal""",(end,end)).fetchall()
         parts = [(start,n) for start,n,_,_ in rows]
@@ -768,19 +850,17 @@ class Store:
                 total = self.fit(next_message=next_message)
                 # A persisted/coarsened view need not retain every descendant
                 # cache. A later edit or historical boundary can expose one.
-                missing = self.db.execute("""SELECT v.start,v.n FROM view v
-                    LEFT JOIN nodes n ON n.start=v.start AND n.n=v.n
-                    WHERE n.start IS NULL""").fetchall()
+                missing = self.db.execute(f"""SELECT v.start,v.n FROM view v
+                    WHERE {live_sql("text","v.start","v.n")} IS NULL""").fetchall()
                 for start,n in missing:
                     self.require(start,n)
                 # Imported siblings may both exist without a completion event to
                 # schedule their parent. Only restore work on the selected cover.
-                parents = self.db.execute("""SELECT a.start,a.n*2 FROM view a
+                parents = self.db.execute(f"""SELECT a.start,a.n*2 FROM view a
                     JOIN view b ON b.start=a.start+a.n AND b.n=a.n
-                    JOIN nodes l ON l.start=a.start AND l.n=a.n
-                    JOIN nodes r ON r.start=b.start AND r.n=b.n
-                    LEFT JOIN nodes p ON p.start=a.start AND p.n=a.n*2
-                    WHERE a.start % (a.n*2)=0 AND p.start IS NULL""").fetchall()
+                    WHERE a.start % (a.n*2)=0 AND {live_sql("text","a.start","a.n")} IS NOT NULL
+                    AND {live_sql("text","b.start","b.n")} IS NOT NULL
+                    AND {live_sql("text","a.start","a.n*2")} IS NULL""").fetchall()
                 self.db.executemany("INSERT OR IGNORE INTO jobs VALUES (?,?)",
                     ((start,n) for start,n in parents if self.valid_span(start,n)))
                 return total
@@ -859,11 +939,20 @@ class Store:
                         break
             return self.view_cost(end)
 
-    def save_node(self, start, n, text, metrics):
+    def save_node(self, start, n, text, metrics, state=None):
+        """Commit a summary. ``state`` is the span's state when its source was read: if a message in it
+        was withdrawn or restored since, the text is stale, so it is dropped and the job stays queued."""
         if not self.can_copy(text):
             raise ValueError("Summary exceeds its configured length or framed-view byte allowance")
         with self.lock, self.db:
-            inserted = self.db.execute("INSERT OR IGNORE INTO nodes VALUES (?,?,?,?)", (start,n,text,encoded(metrics))).rowcount == 1
+            current = self.state(start,n)
+            if state is not None and state != current:
+                return False
+            if current:
+                inserted = self.db.execute("INSERT OR IGNORE INTO revised_nodes VALUES (?,?,?,?,?)",
+                                           (start,n,current,text,encoded(metrics))).rowcount == 1
+            else:
+                inserted = self.db.execute("INSERT OR IGNORE INTO nodes VALUES (?,?,?,?)", (start,n,text,encoded(metrics))).rowcount == 1
             self.db.execute("DELETE FROM jobs WHERE start=? AND n=?",(start,n))
             parent = start-start%(2*n)
             if self.settings.compression_policy == "eager" and self.valid_span(parent,2*n) and self.node(parent,n) is not None and self.node(parent+n,n) is not None and self.node(parent,2*n) is None:
@@ -879,6 +968,12 @@ class Store:
             self.db.execute("INSERT INTO attempts(start,n,date,metrics) VALUES (?,?,?,?)",
                             (start,n,time.time(),encoded(metrics)))
 
+    def ready_parents(self):
+        """Queued merges whose two children are built, oldest first."""
+        return self.db.execute(f"""SELECT * FROM (SELECT j.start,j.n,{live_sql("text","j.start","j.n/2")} AS a,
+                {live_sql("text","j.start+j.n/2","j.n/2")} AS b FROM jobs j WHERE j.n>1 AND j.start+j.n<=?)
+            WHERE a IS NOT NULL AND b IS NOT NULL ORDER BY start+n,n""",(self.unit_count(),))
+
     def ready_job(self, kind=None, skip=()):
         with self.lock:
             if kind != "parent":
@@ -888,15 +983,9 @@ class Store:
                         return first, 1, self.leaf_source(first), event["kind"] if event else "turn"
             if kind == "leaf":
                 return None
-            for start, n, a, b in self.db.execute("""
-                SELECT j.start,j.n,a.text,b.text FROM jobs j
-                JOIN nodes a ON a.start=j.start AND a.n=j.n/2
-                JOIN nodes b ON b.start=j.start+j.n/2 AND b.n=j.n/2
-                WHERE j.n>1 AND j.start+j.n<=?
-                ORDER BY j.start+j.n,j.n
-            """, (self.unit_count(),)):
+            for start, n, a, b in self.ready_parents():
                 if (start,n) not in skip and self.valid_span(start,n):
-                    return start, n, a+"\n"+b, None
+                    return start, n, merge_source(a,b), None
             return None
 
     def ready_jobs(self, kind=None, skip=()):
@@ -908,13 +997,9 @@ class Store:
                         kind_name = self.event(start)["kind"] if self.settings.summary_boundary == "event" else "turn"
                         out.append((start,1,self.leaf_source(start),kind_name))
             if kind != "leaf":
-                end = self.unit_count()
-                for start,n,a,b in self.db.execute("""SELECT j.start,j.n,a.text,b.text FROM jobs j
-                    JOIN nodes a ON a.start=j.start AND a.n=j.n/2
-                    JOIN nodes b ON b.start=j.start+j.n/2 AND b.n=j.n/2
-                    WHERE j.n>1 AND j.start+j.n<=? ORDER BY j.start+j.n,j.n""",(end,)):
+                for start,n,a,b in self.ready_parents():
                     if (start,n) not in skip and self.valid_span(start,n):
-                        out.append((start,n,a+"\n"+b,None))
+                        out.append((start,n,merge_source(a,b),None))
             return out
 
     def parents(self, i):
@@ -926,7 +1011,7 @@ class Store:
                     a, b = self.node(start,n//2), self.node(start+n//2,n//2)
                     if a is None or b is None:
                         return
-                    yield start, n, a + "\n" + b
+                    yield start, n, merge_source(a,b)
             n *= 2
 
     def audit_node(self, start, n):

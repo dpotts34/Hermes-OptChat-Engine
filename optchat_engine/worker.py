@@ -25,6 +25,7 @@ class Worker:
         self.errors = {}
         self.busy = set()
         self.snapshots = {}
+        self.states = {}
         self.slots = threading.BoundedSemaphore(settings.summary_concurrency)
         self.context_head = None
         self.claim = threading.Lock()
@@ -54,7 +55,7 @@ class Worker:
     def save_node(self, start, n, text, metrics):
         if not self.store.can_copy(text):
             raise RuntimeError("Summary exceeds its configured length or framed-view byte allowance")
-        if self.store.save_node(start,n,text,metrics):
+        if self.store.save_node(start,n,text,metrics,getattr(self,"states",{}).get((start,n))):
             with self.changed:
                 self.completed_nodes += 1
                 self.changed.notify_all()
@@ -248,6 +249,7 @@ class Worker:
                         self.busy.update(job[:2] for job in jobs)
                         for job in jobs:
                             self.snapshots[job[:2]] = self.description(*job)
+                            self.states[job[:2]] = self.store.state(*job[:2])
                     if jobs:
                         self.build_many(jobs)
                         self.errors.pop(lane,None)
@@ -258,6 +260,7 @@ class Worker:
                         self.busy.difference_update(job[:2] for job in jobs)
                         for job in jobs:
                             self.snapshots.pop(job[:2],None)
+                            self.states.pop(job[:2],None)
                     self.wake.set()
                     with self.changed:
                         self.changed.notify_all()
@@ -275,6 +278,7 @@ class Worker:
                         self.busy.difference_update(job[:2] for job in jobs)
                         for job in jobs:
                             self.snapshots.pop(job[:2],None)
+                            self.states.pop(job[:2],None)
                 continue
             self.wake.wait(1)
             self.wake.clear()

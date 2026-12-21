@@ -79,13 +79,13 @@ def test_sparse_oversized_cover_migrates_without_losing_originals_or_replaying_h
         assert new.zoom(1, 1)['text'] == 'withdrawn'
         assert all(len(new.node(start, n).encode()) <= 512 for start, n in new.parts())
         assert report['rebuilt_frontier_nodes'] == 4
-        assert new.ready_job() is None
+        assert new.can_copy(new.ready_job()[2]), 'Merging with a withdrawn neighbour needs no model call'
     finally:
         new.close()
     resumed = Store(tmp_path / 'new', 'main', 4096, strict)
     try:
         assert resumed.parts() == expected_parts
-        assert resumed.ready_job() is None
+        assert resumed.can_copy(resumed.ready_job()[2])
         assert resumed.zoom(6, 1)['text'] == original
     finally:
         resumed.close()

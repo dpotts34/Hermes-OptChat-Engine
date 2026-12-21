@@ -188,3 +188,19 @@ def test_a_real_change_to_an_image_ask_still_stops_the_turn(workspace, engine_at
         admitted[0]["text"] = admitted[0]["text"].replace("upload.png", "elsewhere.png")
     with pytest.raises(ContextEngineError, match="changed the admitted user content"):
         run_turn(engine_at(), database, admitted, live, PROMPT + "\n[screenshot]")
+
+
+@pytest.mark.parametrize("names", [["upload.png"], ["one.png", "two.png"]])
+def test_native_image_turn_admitted_as_its_typed_text_alone(workspace, engine_at, tmp_path, names):
+    # No plugin context was injected, so Hermes stamps no ``typed_ask``; only its image hints follow the text.
+    _, _, database = workspace
+    live, _ = image_routing.build_native_content_parts(PROMPT, [image_at(tmp_path, name) for name in names])
+    selected = run_turn(engine_at(), database, PROMPT, live, saved_text(live))
+    assert selected[-1]["content"] == live
+
+
+def test_typed_text_that_differs_from_the_hinted_image_ask_still_stops(workspace, engine_at, tmp_path):
+    _, _, database = workspace
+    live, _ = image_routing.build_native_content_parts(PROMPT + " and also delete the old one", [image_at(tmp_path)])
+    with pytest.raises(ContextEngineError, match="content-block boundary"):
+        run_turn(engine_at(), database, PROMPT, live, saved_text(live))

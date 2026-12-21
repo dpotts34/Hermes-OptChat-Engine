@@ -15,6 +15,7 @@ A gateway image turn (the mobile app) admits its saved row instead: the text par
 
 When a plugin or memory injects context into a multimodal ask, Hermes appends it as a durable text part and
 stamps the ask (text plus image hints) as ``typed_ask``; ``typed_ask_cut`` starts the ask there.
+Without injected context there is no stamp: ``noted_ask_cut`` finds the typed text by its image hints.
 """
 
 import re
@@ -181,6 +182,23 @@ def _stamped_ask_matches(ask, admitted):
     if not paths or not ask.startswith(admitted.rstrip()):
         return False
     return typed.strip() == admitted.strip() or (not typed.strip() and split_image_notes(ask[len(admitted.rstrip()):])[1] == paths)
+
+
+def noted_ask_cut(live, admitted):
+    """Where a native image ask admitted as its typed text alone begins in the live parts, or None.
+
+    Exactly one text part must be that text followed by one Hermes image hint per image part."""
+    if not (isinstance(live, list) and isinstance(admitted, str) and admitted.strip()):
+        return None
+    try:
+        from agent.image_routing import split_image_notes
+    except ImportError:
+        return None
+    images = sum(isinstance(p, dict) and p.get("type") not in _TEXT_TYPES for p in live)
+    blocks = [k for k, p in enumerate(live)
+              if isinstance(p, dict) and p.get("type") in _TEXT_TYPES and isinstance(p.get("text"), str)
+              and images and len(split_image_notes(p["text"])[1]) == images and _stamped_ask_matches(p["text"], admitted)]
+    return (blocks[0], 0) if len(blocks) == 1 else None
 
 
 def typed_ask_cut(row, admitted):
