@@ -115,12 +115,12 @@ def test_migrated_zoom_preserves_pruned_children_after_withdrawal_and_edit(works
     assert len(current_view.encode()) <= store.byte_budget
     assert all(len(store.node(start, n).encode()) <= 512 for start, n in store.parts())
 
-    historical = tool_result(engine, "optchat_zoom", {"id": 0, "n": 8, "unit": unit})
-    assert_audit_children(historical, 0, 8, summaries, str(audit_source), unit)
+    # Spans that lost a message zoom to current summaries, never to the ones quoting it.
+    children = tool_result(engine, "optchat_zoom", {"id": 0, "n": 8, "unit": unit})["children"]
+    assert all("historical" not in child and "private" not in child["text"] for child in children)
     if unit == "leaf":
         leaf = tool_result(engine, "optchat_zoom", {"id": 7, "n": 1, "unit": "leaf"})
-        assert leaf["text"] == summaries[7, 1]
-        assert leaf["historical"] is True and leaf["source_archive"] == str(audit_source)
+        assert leaf["text"] == "(withdrawn)"
         assert [event["id"] for event in leaf["events"]] == [7]
     for event in (3, 7):
         assert tool_result(engine, "optchat_zoom", {"id": event, "n": 1})["text"] == originals[event]
@@ -128,7 +128,6 @@ def test_migrated_zoom_preserves_pruned_children_after_withdrawal_and_edit(works
     assert edited != 3
     assert tool_result(engine, "optchat_zoom", {"id": edited, "n": 1})["text"] == "Edited-current-only"
     assert retrieval_calls == []
-    assert store.node(0, 4) is None and store.node(4, 4) is None
     assert store.render() == current_view
     for retired in (originals[3], originals[7]):
         assert retired not in store.render()

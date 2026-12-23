@@ -7,7 +7,7 @@ import sqlite3
 import threading
 
 from .config import Settings
-from .store import Store, encoded
+from .store import Store, encoded, has_gaps
 
 
 class PreviousArchive(Store):
@@ -39,6 +39,7 @@ class PreviousArchive(Store):
         self.root = path.parent
         self.source_archive = str(path)
         self.db.row_factory = sqlite3.Row
+        self.gaps = has_gaps(self.db)
         self.db.execute("PRAGMA query_only=ON")
         self.lock = threading.RLock()
         boundary = self.db.execute("SELECT value FROM meta WHERE key='summary_boundary'").fetchone()

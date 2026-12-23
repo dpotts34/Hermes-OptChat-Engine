@@ -95,5 +95,5 @@ def migrate_offline(archive, destination_root, runtime):
 
 After the view overflows, it merges in batches toward half its budget (128,000 toward 64,000 bytes by default). This is not bit-for-bit UniiChat:
 
-- Hermes supports edits and rewinds, which can split the address tree into separate runs.
-- A heavily fragmented history can need another explicit migration.
+- Hermes supports edits, retries and rewinds. A withdrawn message keeps its slot as `(withdrawn)`, so its neighbours still merge. Summaries that covered it are rebuilt.
+- An edited message is stored at a new address but shown in its original place. Summaries don't merge across that jump, so many edits to old messages still leave some extra pieces.

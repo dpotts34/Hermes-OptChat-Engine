@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Withdrawn messages keep their slot.** A retried, undone or edited message no longer splits the summary tree, so a long chat with many retries can still shrink to its history budget. It shows as `(withdrawn)` until it merges away, and summaries that quoted it are rebuilt without it. The original stays available through `optchat_zoom` with `n=1`.
+- Existing archives are upgraded when first opened. Older plugin versions must not open an upgraded archive, so keep a copy if you may need to go back.
+- A picture sent with typed text is accepted when Hermes adds only its own image note to the message.
+
 ## 1.1.2+engine.1
 
 - Renamed to OptChat Engine. The plugin id, package, context engine, config section (`optchat_engine:`), auxiliary task (`optchat_engine_summary`) and CLI command (`hermes optchat_engine`) all changed. Tool names and the `<profile>/optchat/` archive directory are unchanged.

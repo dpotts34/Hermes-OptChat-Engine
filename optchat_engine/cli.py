@@ -4,7 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from .store import leaf_text
+from .store import has_gaps, leaf_text, live_sql
 
 
 def setup(parser):
@@ -35,7 +35,7 @@ def handle(args):
             nodes = conn.execute("SELECT count(*) FROM nodes").fetchone()[0]
             meta = dict(conn.execute("SELECT key,value FROM meta"))
             boundary,policy = meta.get("summary_boundary","event"),meta.get("compression_policy","eager")
-            parts = conn.execute("SELECT v.start,v.n,n.text FROM view v LEFT JOIN nodes n ON n.start=v.start AND n.n=v.n ORDER BY v.start").fetchall()
+            parts = conn.execute(f"SELECT v.start,v.n,{live_sql('text','v.start','v.n',has_gaps(conn))} AS text FROM view v ORDER BY v.start").fetchall()
             attempts = [json.loads(r[0]) for r in conn.execute("SELECT metrics FROM attempts")]
             results.append({"session":session,"events":events,"nodes":nodes,"view_parts":len(parts),
                             "summary_boundary":boundary,"compression_policy":policy,"batching":meta.get("batching","off"),

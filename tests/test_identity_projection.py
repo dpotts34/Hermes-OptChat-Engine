@@ -166,7 +166,8 @@ def test_cached_summary_range_remains_auditable_after_an_edit(workspace):
         engine.worker = worker
         result = json.loads(engine.handle_tool_call("optchat_zoom",{"id":0,"n":2}))
         assert [child["text"] for child in result["children"]] == [
-            "user: Old question","talk: Unchanged assistant"]
+            "(withdrawn)","talk: Unchanged assistant"]
+        assert json.loads(engine.handle_tool_call("optchat_zoom",{"id":0,"n":1}))["text"] == "Old question"
         assert store.render().index("Corrected question") < store.render().index("Unchanged assistant")
         assert store.search("Old question") == []
     finally:
