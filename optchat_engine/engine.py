@@ -16,8 +16,7 @@ from agent.context_engine import ContextEngine
 
 from . import batch
 from .config import Settings
-from .hermes_compat import (ContextEngineError, image_turn_cut, noted_ask_cut, saved_text, saved_text_cut, saved_text_turn_cut,
-                            typed_ask_cut)
+from .hermes_compat import ContextEngineError, merged_ask_prefix, without_prefix
 from .store import VIEW_ACK, ArchiveInUse, Store, encoded, size, visible
 from .worker import Worker
 
@@ -448,7 +447,8 @@ class OptChatEngine(ContextEngine):
         self.turn = turn_id
         self.view = None
         self.user_content = copy.deepcopy(kwargs.get("user_message",conversation_history[-1].get("content") if conversation_history else ""))
-        self.wire_anchor = None
+        self.boundary_known = False
+        self.ask_prefix = None
         self.current_row_id = None
         self.admission_row_id = None
         self.turn_recorded = False
@@ -482,68 +482,23 @@ class OptChatEngine(ContextEngine):
         suffix = wire[-len(live):]
         if len(suffix) != len(live) or [m.get("role") for _,m in suffix] != [m.get("role") for m in live]:
             raise RuntimeError("Hermes changed the current turn's request layout")
-        content = current.get("content")
-        if self.wire_anchor is None:
-            query = visible(self.user_content)
-            if isinstance(content,str) and isinstance(self.user_content,str) and content.endswith(query):
-                self.cut_offset = (None,len(content)-len(query))
-            elif isinstance(content,list) and isinstance(self.user_content,list) and content[:len(self.user_content)] == self.user_content:
-                self.cut_offset = (0,0)
-            elif isinstance(content,list) and isinstance(self.user_content,str):
-                # A large merged string can become text blocks. Require an
-                # unambiguous canonical suffix, before any wire-only injection.
-                hits = [(k,len(p["text"])-len(query)) for k,p in enumerate(content)
-                        if isinstance(p,dict) and isinstance(p.get("text"),str) and p["text"].endswith(query)]
-                if len(hits) != 1:
-                    # A gateway image ask arrives as its saved row ("...\n[screenshot]"); match it
-                    # through Hermes's saved-row projection of the live parts.
-                    hits = [cut] if (cut := saved_text_turn_cut(content, self.user_content)) else hits
-                if len(hits) != 1 and (cut := typed_ask_cut(current, self.user_content)):
-                    hits = [cut]  # injected context appended after the ask (Hermes stamps ``typed_ask``)
-                if len(hits) != 1 and (cut := noted_ask_cut(content, self.user_content)):
-                    hits = [cut]  # typed text admitted alone; its live part also carries the image hints
-                if len(hits) != 1:
-                    raise RuntimeError("The current ask has no unambiguous content-block boundary")
-                self.cut_offset = hits[0]
-            elif (stamped := typed_ask_cut(current, self.user_content)) is not None:
-                # A saved multimodal ask with injected context appended: Hermes stamped the ask.
-                self.cut_offset = stamped
-            elif (image_cut := image_turn_cut(content, self.user_content)) is not None:
-                # Hermes's model copy of an image ask differs from its admitted copy only in
-                # image notes; any other change still stops the turn below.
-                self.cut_offset = image_cut
-            else:
-                raise RuntimeError("Hermes changed the admitted user content")
-            self.wire_anchor = copy.deepcopy(content)
+        # The row's identity, checked above, says which message is current; its wording never does.
+        # Hermes and other plugins may add notes, hints or parts anywhere in it, and all of it is sent.
+        # Only an earlier unanswered ask that Hermes merged in front is cut, since the view holds it.
+        if not self.boundary_known:
+            merged, self.ask_prefix = merged_ask_prefix(current,visible(self.user_content))
             if isinstance(row_id,int) and not isinstance(row_id,bool) and row_id > 0:
                 self.current_row_id = row_id
                 absorbed = [i for i in (current.get("_absorbed_row_ids") or ())
                             if isinstance(i,int) and not isinstance(i,bool) and i > 0]
-                if absorbed or self.cut_offset in ((None,0),(0,0)):
+                if absorbed or not merged:
                     self.admission_row_id = max([row_id]+absorbed)
-        assembled = suffix[0][1].get("content")
-        anchor = self.wire_anchor
-        if isinstance(anchor,str):
-            # A row rebuilt from the session DB stays text; image_replay gives only the wire copy
-            # its images back, so compare that copy through Hermes's saved-row projection.
-            wire_text = assembled if isinstance(assembled,str) else saved_text(assembled) if isinstance(assembled,list) else None
-            matches = isinstance(wire_text,str) and wire_text.startswith(anchor)
-        else:
-            matches = isinstance(assembled,list) and assembled[:len(anchor)] == anchor
-        if not matches:
-            raise RuntimeError("Hermes removed the current turn's working anchor")
+            self.boundary_known = True
         tail = copy.deepcopy(request_messages[suffix[0][0]:])
-        block, offset = self.cut_offset
-        if block is None and isinstance(assembled,list):
-            if (cut := saved_text_cut(tail[0]["content"],offset)) is None:
-                raise RuntimeError("Hermes removed the current turn's working anchor")
-            block, offset = cut
-        if block is None:
-            tail[0]["content"] = assembled[offset:]
-        else:
-            tail[0]["content"] = tail[0]["content"][block:]
-            if offset:
-                tail[0]["content"][0]["text"] = tail[0]["content"][0]["text"][offset:]
+        if self.ask_prefix is not None:
+            ask = without_prefix(tail[0].get("content"),self.ask_prefix)
+            if ask is not None:  # else send the merged row whole: a repeated ask is safer than a lost one
+                tail[0]["content"] = ask
         return [m for m in tail if m.get("role") not in ("system","developer")]
 
     def select_context(self, request_messages, *, conversation_messages=None, incoming_message=None,

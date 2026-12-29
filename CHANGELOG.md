@@ -4,7 +4,7 @@
 
 - **Withdrawn messages keep their slot.** A retried, undone or edited message no longer splits the summary tree, so a long chat with many retries can still shrink to its history budget. It shows as `(withdrawn)` until it merges away, and summaries that quoted it are rebuilt without it. The original stays available through `optchat_zoom` with `n=1`.
 - Existing archives are upgraded when first opened. Older plugin versions must not open an upgraded archive, so keep a copy if you may need to go back.
-- A picture sent with typed text is accepted when Hermes adds only its own image note to the message.
+- **The current message is found by its identity, not its wording.** Notes, image hints or other text that Hermes or a plugin adds to a message no longer stop the turn; the message is sent as Hermes built it. If an earlier unanswered message was merged in and the new one's start is unclear, both are sent.
 
 ## 1.1.2+engine.1
 
